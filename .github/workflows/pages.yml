@@ -1,6 +1,6 @@
-# 只把 data.json 发布出去。
-# 不用「直接发布整个仓库」：拿到群链接的人能往这里加文件，网页文件会和积分榜同一个域名，等于能在大家的浏览器里跑代码。
-# 群链接的令牌只有 Contents 权限，GitHub 不让它改 .github/workflows，所以这个文件他们动不了。
+# 只把 data.json 和发布用的钥匙 key.txt 发布出去。
+# 不用「直接发布整个仓库」：钥匙是公开的，谁都能往这里加文件，网页文件会和积分榜同一个域名，等于能在大家的浏览器里跑代码。
+# 钥匙只有 Contents 权限，GitHub 不让它改 .github/workflows，所以这个文件别人动不了。
 name: 发布数据
 on:
   push: { branches: [main] }
@@ -13,10 +13,21 @@ jobs:
     environment: { name: github-pages }
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - name: 数据坏了就不发布，网页继续用上一版
         run: |
           jq -e '(.from | type == "number") and (.list | type == "array" and length > 0) and (.rows | type == "array") and all(.rows[]; (.five | length) == 5)' data.json > /dev/null
           mkdir site && cp data.json site/
+      - name: 公开发布用的钥匙
+        # 群主 2026-12-25 定的：谁打开网页都能更新，不用群链接。钥匙存在仓库的 Secrets 里，整条群链接粘进去也认。
+        # 能改网页代码的钥匙绝不公开：必须确认它写不了 aram-board（403 或 404），连不上、没查清也不放。没放时网页照常能看，只是新来的人发布不了
+        env: { KEY: '${{ secrets.WRITE_TOKEN }}' }
+        run: |
+          KEY=$(printf %s "$KEY" | tr -d '[:space:]'); KEY=${KEY##*#k=}; KEY=github_pat_${KEY#github_pat_}
+          try() { curl -s --retry 3 -m 20 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $KEY" -d '{"content":"."}' "https://api.github.com/repos/$GITHUB_REPOSITORY_OWNER/$1/git/blobs" || true; }
+          data=$(try aram-board-data); code=$(try aram-board)
+          if [ "$data" = 201 ] && { [ "$code" = 403 ] || [ "$code" = 404 ]; }; then echo "$KEY" > site/key.txt
+          else echo "::warning::钥匙没有公开：写数据仓库 $data（要 201），写网页仓库 $code（要 403 或 404）"; fi
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with: { path: site }
